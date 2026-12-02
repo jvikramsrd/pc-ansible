@@ -1,0 +1,55 @@
+---
+# Defaults for every PC. Override per machine in host_vars/<name>.yml.
+enable:
+  fonts: true
+  gaming: true
+  power: true        # laptops only (auto-detected)
+  hardware: true     # AX200 Wi-Fi fix / Rembrandt PSR fix, only when that hardware exists
+  hibernate: false   # creates a RAM-sized swapfile + resume kernel args
+  browsers: true
+  services: true
+  apps: true
+  cleanup: false
+
+# gaming
+gaming_enable_rpmfusion: true    # Fedora: needed for Steam + full VA-API codecs
+gaming_install_ge_proton: true
+gaming_max_map_count: 1048576
+
+# hardware
+rembrandt_disable_psr: true      # amdgpu.dcdebugmask=0x410 (PSR froze the screen on the HP 7535U)
+
+# hibernate
+hibernate_delay: 2h
+
+# services
+services_disable_avahi: true     # set false if you print/cast to devices found on the network
+
+# apps (Flathub)
+flatpaks:
+  - org.onlyoffice.desktopeditors
+  - net.davidotek.pupgui2          # ProtonUp-Qt
+  - com.heroicgameslauncher.hgl
+  - it.mijorus.gearlever
+  - com.notion.app.desktop.notion
+  - org.ladybird.Ladybird
+onlyoffice_default: true
+flatpak_method: user      # user = no root needed; system = shared by all users
+
+# Package names per distro family (ansible_facts.os_family)
+packages:
+  fonts:
+    RedHat: [rsms-inter-fonts, jetbrains-mono-fonts-all]
+    Archlinux: [inter-font, ttf-jetbrains-mono]
+    Debian: [fonts-inter, fonts-jetbrains-mono]
+    Suse: [google-inter-fonts, jetbrains-mono-fonts]
+  gaming:
+    RedHat: [steam, gamemode, mangohud]
+    Archlinux: [steam, gamemode, lib32-gamemode, mangohud, lib32-mangohud]
+    Debian: [steam-installer, gamemode, mangohud]
+    Suse: [steam, gamemode, mangohud]
+  ppd:
+    RedHat: [tuned, tuned-ppd]
+    Archlinux: [power-profiles-daemon]
+    Debian: [power-profiles-daemon]
+    Suse: [power-profiles-daemon]

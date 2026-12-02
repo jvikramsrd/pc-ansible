@@ -1,0 +1,39 @@
+---
+- name: Check kernel lockdown (Secure Boot blocks hibernation)
+  ansible.builtin.command: cat /sys/kernel/security/lockdown
+  register: lockdown
+  changed_when: false
+  failed_when: false
+  check_mode: false
+
+- name: Hibernation setup
+  when:
+    - "'[integrity]' not in lockdown.stdout and '[confidentiality]' not in lockdown.stdout"
+    - "'resume_offset' not in ansible_facts.cmdline"
+  block:
+    - name: Install kernel-options helper
+      ansible.builtin.copy:
+        src: "{{ playbook_dir }}/scripts/kargs.sh"
+        dest: /usr/local/sbin/pc-kargs
+        mode: "0755"
+      become: true
+
+    - name: Set up swapfile, resume options and initramfs
+      ansible.builtin.script: "{{ playbook_dir }}/scripts/setup-hibernate.sh"
+      become: true
+      register: hib
+      changed_when: "'changed' in hib.stdout"
+
+- name: Sleep, then hibernate after {{ hibernate_delay }}
+  ansible.builtin.copy:
+    dest: /etc/systemd/sleep.conf.d/10-hibernate-delay.conf
+    mode: "0644"
+    content: |
+      [Sleep]
+      HibernateDelaySec={{ hibernate_delay }}
+  become: true
+
+- name: Secure Boot warning
+  ansible.builtin.debug:
+    msg: "Kernel lockdown is on (Secure Boot): hibernation is blocked, swapfile skipped."
+  when: "'[integrity]' in lockdown.stdout or '[confidentiality]' in lockdown.stdout"

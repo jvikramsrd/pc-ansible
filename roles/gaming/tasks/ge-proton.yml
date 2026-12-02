@@ -1,0 +1,63 @@
+---
+- name: Find Steam's compatibility tools folder
+  ansible.builtin.stat:
+    path: "{{ user_home }}/.steam/root"
+  register: steam_root
+
+- name: Set GE-Proton folder
+  ansible.builtin.set_fact:
+    compat_dir: "{{ (user_home ~ '/.steam/root/compatibilitytools.d') if steam_root.stat.exists
+                    else (user_home ~ '/.local/share/Steam/compatibilitytools.d') }}"
+
+- name: Look up the latest GE-Proton release
+  ansible.builtin.uri:
+    url: https://api.github.com/repos/GloriousEggroll/proton-ge-custom/releases/latest
+    return_content: true
+  register: ge_release
+  check_mode: false
+
+- name: Pick the download for this CPU (newer releases add -x86_64 / -aarch64)
+  ansible.builtin.set_fact:
+    ge_tarball: >-
+      {{ (ge_assets | select('match', '.*-' ~ ansible_facts.architecture ~ '[.]tar[.]gz$') | list
+          + ge_assets | select('match', '^GE-Proton[0-9-]+[.]tar[.]gz$') | list) | first }}
+  vars:
+    ge_assets: "{{ ge_release.json.assets | map(attribute='name') | list }}"
+
+- name: Set GE-Proton download details
+  ansible.builtin.set_fact:
+    ge_name: "{{ ge_tarball | regex_replace('[.]tar[.]gz$', '') }}"
+    ge_base: "https://github.com/GloriousEggroll/proton-ge-custom/releases/download/{{ ge_release.json.tag_name }}"
+
+- name: Check whether it is installed
+  ansible.builtin.stat:
+    path: "{{ compat_dir }}/{{ ge_name }}"
+  register: ge_installed
+
+- name: Download and unpack GE-Proton (checksum verified)
+  when: not ge_installed.stat.exists
+  block:
+    - name: Create compatibility tools folder
+      ansible.builtin.file:
+        path: "{{ compat_dir }}"
+        state: directory
+        mode: "0755"
+
+    - name: Download GE-Proton
+      ansible.builtin.get_url:
+        url: "{{ ge_base }}/{{ ge_tarball }}"
+        dest: "/tmp/{{ ge_tarball }}"
+        checksum: "sha512:{{ ge_base }}/{{ ge_name }}.sha512sum"
+        mode: "0644"
+
+    - name: Unpack into Steam
+      ansible.builtin.unarchive:
+        src: "/tmp/{{ ge_tarball }}"
+        dest: "{{ compat_dir }}"
+        remote_src: true
+      when: not ansible_check_mode
+
+    - name: Remove the download
+      ansible.builtin.file:
+        path: "/tmp/{{ ge_tarball }}"
+        state: absent

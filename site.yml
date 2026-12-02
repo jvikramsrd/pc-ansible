@@ -1,0 +1,67 @@
+---
+# Usage:  ansible-playbook site.yml -K                (all enabled roles)
+#         ansible-playbook site.yml -K --tags fonts   (one role)
+#         ansible-playbook site.yml -K --check --diff (preview, changes nothing)
+- name: Set up PC
+  hosts: pcs
+  pre_tasks:
+    - name: Detect laptop battery
+      ansible.builtin.shell: ls -d /sys/class/power_supply/BAT* 2>/dev/null | head -1
+      register: _bat
+      changed_when: false
+      failed_when: false
+      check_mode: false
+      tags: [always]
+
+    - name: Detect GPUs
+      ansible.builtin.shell: lspci -nn | grep -Ei 'vga|3d|display' || true
+      register: _gpu
+      changed_when: false
+      check_mode: false
+      tags: [always]
+
+    - name: Detect power-profiles D-Bus service (power-profiles-daemon or tuned-ppd)
+      ansible.builtin.command: busctl --system status org.freedesktop.UPower.PowerProfiles
+      register: _ppd
+      changed_when: false
+      failed_when: false
+      check_mode: false
+      tags: [always]
+
+    - name: Set detected facts
+      ansible.builtin.set_fact:
+        is_laptop: "{{ _bat.stdout | length > 0 }}"
+        gpu_ids: "{{ _gpu.stdout | regex_findall('\\[([0-9a-f]{4}:[0-9a-f]{4})\\]') }}"
+        has_ppd: "{{ _ppd.rc == 0 }}"
+        desktop: "{{ lookup('env', 'XDG_CURRENT_DESKTOP') | lower }}"
+        user_home: "{{ ansible_facts.env.HOME }}"
+        user_name: "{{ ansible_facts.user_id }}"
+        family: "{{ ansible_facts.os_family }}"
+      tags: [always]
+
+    - name: Set GPU vendor
+      ansible.builtin.set_fact:
+        gpu_vendor: >-
+          {{ 'amd' if gpu_ids | select('match', '1002:') | list
+             else 'nvidia' if gpu_ids | select('match', '10de:') | list
+             else 'intel' if gpu_ids | select('match', '8086:') | list else 'other' }}
+      tags: [always]
+
+    - name: Show what was detected
+      ansible.builtin.debug:
+        msg: >-
+          {{ ansible_facts.distribution }} {{ ansible_facts.distribution_version }} ({{ family }}),
+          desktop={{ desktop or 'unknown' }}, laptop={{ is_laptop }}, GPU={{ gpu_vendor }} {{ gpu_ids }},
+          RAM={{ ansible_facts.memtotal_mb }} MB, power profiles={{ has_ppd }}
+      tags: [always]
+
+  roles:
+    - { role: fonts,     tags: [fonts],     when: enable.fonts }
+    - { role: gaming,    tags: [gaming],    when: enable.gaming }
+    - { role: power,     tags: [power],     when: enable.power and is_laptop }
+    - { role: hardware,  tags: [hardware],  when: enable.hardware }
+    - { role: hibernate, tags: [hibernate], when: enable.hibernate }
+    - { role: browsers,  tags: [browsers],  when: enable.browsers }
+    - { role: services,  tags: [services],  when: enable.services }
+    - { role: apps,      tags: [apps],      when: enable.apps }
+    - { role: cleanup,   tags: [cleanup],   when: enable.cleanup }

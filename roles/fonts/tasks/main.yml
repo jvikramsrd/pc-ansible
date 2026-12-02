@@ -1,0 +1,42 @@
+---
+- name: Install Inter and JetBrains Mono
+  ansible.builtin.package:
+    name: "{{ packages.fonts[family] | default([]) }}"
+    state: present
+  become: true
+  notify: Refresh font cache
+
+- name: Fontconfig - grayscale AA, slight hinting, Inter/JetBrains Mono defaults
+  ansible.builtin.copy:
+    src: fonts.conf
+    dest: "{{ user_home }}/.config/fontconfig/fonts.conf"
+    mode: "0644"
+    backup: true
+  notify: Refresh font cache
+
+- name: Stem darkening (slightly bolder, mac-like glyphs)
+  ansible.builtin.copy:
+    dest: "{{ user_home }}/.config/environment.d/90-font-rendering.conf"
+    mode: "0644"
+    content: |
+      # Slightly bolder, mac-like glyph stems (FreeType stem darkening)
+      FREETYPE_PROPERTIES="cff:no-stem-darkening=0 autofitter:no-stem-darkening=0"
+
+- name: GTK 3/4 fonts
+  community.general.ini_file:
+    path: "{{ user_home }}/.config/gtk-{{ item.0 }}/settings.ini"
+    section: Settings
+    option: "{{ item.1.key }}"
+    value: "{{ item.1.value }}"
+    no_extra_spaces: true
+    mode: "0644"
+  loop: "{{ ['3.0', '4.0'] | product(gtk_font_settings | dict2items) | list }}"
+  loop_control:
+    label: "gtk-{{ item.0 }} {{ item.1.key }}"
+  vars:
+    gtk_font_settings:
+      gtk-font-name: Inter 10
+      gtk-xft-antialias: 1
+      gtk-xft-hinting: 1
+      gtk-xft-hintstyle: hintslight
+      gtk-xft-rgba: none

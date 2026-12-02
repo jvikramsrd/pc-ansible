@@ -1,0 +1,95 @@
+---
+# --- Firefox: user.js into every profile (native, ~/.config, Flatpak) ---
+- name: Find Firefox profiles
+  ansible.builtin.find:
+    paths: "{{ ff_roots }}"
+    patterns: prefs.js
+    recurse: true
+    depth: 2
+  register: ff_prefs
+  vars:
+    ff_roots:
+      - "{{ user_home }}/.mozilla/firefox"
+      - "{{ user_home }}/.config/mozilla/firefox"
+      - "{{ user_home }}/.var/app/org.mozilla.firefox/.mozilla/firefox"
+      - "{{ user_home }}/.var/app/org.mozilla.firefox/config/mozilla/firefox"
+
+- name: Firefox performance/privacy user.js
+  ansible.builtin.copy:
+    src: user.js
+    dest: "{{ item.path | dirname }}/user.js"
+    mode: "0644"
+    backup: true
+  loop: "{{ ff_prefs.files }}"
+  loop_control:
+    label: "{{ item.path | dirname }}"
+
+- name: No Firefox profile yet
+  ansible.builtin.debug:
+    msg: "Open Firefox once, then rerun with --tags browsers."
+  when: ff_prefs.files | length == 0
+
+# --- Chromium / Chrome: hardware video decode + encode ---
+- name: Fedora Chromium - check for GPU profile config
+  ansible.builtin.stat:
+    path: /etc/chromium/chromium.conf
+  register: fedora_chromium
+
+- name: Fedora Chromium - use the GPU-specific profile
+  when: fedora_chromium.stat.exists and gpu_vendor in ['amd', 'intel', 'nvidia']
+  become: true
+  block:
+    - name: Set GRAPHIC_DRIVER
+      ansible.builtin.lineinfile:
+        path: /etc/chromium/chromium.conf
+        regexp: '^GRAPHIC_DRIVER='
+        line: "GRAPHIC_DRIVER={{ gpu_vendor }}"
+        backup: true
+
+    - name: Keep hardware video encode on
+      ansible.builtin.lineinfile:
+        path: /etc/chromium/chromium.conf
+        insertafter: '^esac$'
+        regexp: '^ENABLE_FEATURES\+=",AcceleratedVideoEncoder" #'
+        line: 'ENABLE_FEATURES+=",AcceleratedVideoEncoder" # pc-ansible-encode'
+
+- name: Arch - Chromium/Chrome flag files
+  ansible.builtin.copy:
+    dest: "{{ user_home }}/.config/{{ item }}"
+    mode: "0644"
+    content: |
+      --enable-features={{ chromium_features }}
+      --ozone-platform-hint=auto
+  loop: [chromium-flags.conf, chrome-flags.conf]
+  when: family == 'Archlinux'
+
+- name: Debian/Ubuntu - Chromium flags
+  ansible.builtin.copy:
+    dest: /etc/chromium.d/90-pc-ansible-vaapi
+    mode: "0644"
+    content: |
+      export CHROMIUM_FLAGS="$CHROMIUM_FLAGS --enable-features={{ chromium_features }} --ozone-platform-hint=auto"
+  become: true
+  when: family == 'Debian'
+  failed_when: false
+
+- name: List installed Flatpak apps
+  ansible.builtin.command: flatpak list --app --columns=application
+  register: fp_apps
+  changed_when: false
+  failed_when: false
+  check_mode: false
+
+- name: Flatpak Chromium-based browsers - flag files
+  ansible.builtin.copy:
+    dest: "{{ user_home }}/.var/app/{{ item.key }}/config/{{ item.value }}"
+    mode: "0644"
+    content: "--enable-features={{ chromium_features }}\n"
+  loop: "{{ flatpak_browsers | dict2items }}"
+  when: item.key in (fp_apps.stdout_lines | default([]))
+  vars:
+    flatpak_browsers:
+      com.google.Chrome: chrome-flags.conf
+      org.chromium.Chromium: chromium-flags.conf
+      com.brave.Browser: brave-flags.conf
+      com.microsoft.Edge: edge-flags.conf

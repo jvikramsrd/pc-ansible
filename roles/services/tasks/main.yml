@@ -1,0 +1,70 @@
+---
+- name: List installed service and socket units  # noqa: command-instead-of-module
+  ansible.builtin.command: systemctl list-unit-files --no-legend --no-pager --type=service,socket
+  register: unit_files
+  changed_when: false
+  check_mode: false
+
+- name: Keep unit names
+  ansible.builtin.set_fact:
+    units: "{{ unit_files.stdout_lines | map('split') | map('first') | list }}"
+
+- name: Check for a mobile modem
+  ansible.builtin.find:
+    paths: /sys/class/wwan
+    file_type: any
+  register: wwan
+  failed_when: false
+
+- name: Check for LVM volumes
+  ansible.builtin.command: lvs --noheadings
+  register: lvs
+  become: true
+  changed_when: false
+  failed_when: false
+  check_mode: false
+
+- name: Check for persistent journal
+  ansible.builtin.stat:
+    path: /var/log/journal
+  register: journal
+
+- name: Turn off unneeded background services
+  ansible.builtin.systemd_service:
+    name: "{{ item.unit }}"
+    enabled: false
+    state: stopped
+  become: true
+  loop: "{{ candidates }}"
+  loop_control:
+    label: "{{ item.unit }} ({{ item.why }})"
+  when: item.when | bool and item.unit in units
+  vars:
+    candidates:
+      - { unit: abrtd.service,              why: crash reporter,        when: true }
+      - { unit: abrt-journal-core.service,  why: crash reporter,        when: true }
+      - { unit: abrt-oops.service,          why: crash reporter,        when: true }
+      - { unit: abrt-xorg.service,          why: crash reporter,        when: true }
+      - { unit: abrt-vmcore.service,        why: crash reporter,        when: true }
+      - { unit: ModemManager.service,       why: no mobile modem,       when: "{{ wwan.files | default([]) | length == 0 }}" }
+      - { unit: avahi-daemon.service,       why: network discovery,     when: "{{ services_disable_avahi }}" }
+      - { unit: avahi-daemon.socket,        why: network discovery,     when: "{{ services_disable_avahi }}" }
+      - { unit: cups.service,               why: prints on demand,      when: "{{ 'cups.socket' in units }}" }
+      - { unit: stratisd.service,           why: not using Stratis,     when: true }
+      - { unit: lvm2-monitor.service,       why: no LVM volumes,        when: "{{ lvs.stdout | trim | length == 0 }}" }
+      - { unit: iscsi-onboot.service,       why: no iSCSI disks,        when: true }
+      - { unit: iscsi-starter.service,      why: no iSCSI disks,        when: true }
+      - { unit: iscsid.socket,              why: no iSCSI disks,        when: true }
+      - { unit: iscsiuio.socket,            why: no iSCSI disks,        when: true }
+      - { unit: livesys.service,            why: live-USB leftover,     when: true }
+      - { unit: livesys-late.service,       why: live-USB leftover,     when: true }
+      - { unit: switcheroo-control.service, why: single GPU,            when: "{{ gpu_ids | length <= 1 }}" }
+      - { unit: rsyslog.service,            why: journald keeps logs,   when: "{{ journal.stat.exists }}" }
+
+- name: Printing starts on demand
+  ansible.builtin.systemd_service:
+    name: cups.socket
+    enabled: true
+    state: started
+  become: true
+  when: "'cups.socket' in units"

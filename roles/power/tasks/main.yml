@@ -1,0 +1,36 @@
+---
+- name: Gather service states
+  ansible.builtin.service_facts:
+
+- name: Power profiles (skipped when TLP manages power)
+  when: ansible_facts.services['tlp.service'].state | default('') != 'running'
+  block:
+    - name: Install power-profiles daemon
+      ansible.builtin.package:
+        name: "{{ packages.ppd[family] | default([]) }}"
+        state: present
+      become: true
+      when: not has_ppd
+
+    - name: Enable power-profiles daemon
+      ansible.builtin.systemd_service:
+        name: "{{ item }}"
+        enabled: true
+        state: started
+      loop: "{{ ['tuned', 'tuned-ppd'] if family == 'RedHat' else ['power-profiles-daemon'] }}"
+      become: true
+      when: not has_ppd
+
+    - name: Switch profile on plug/unplug (power-saver on battery, balanced + boost on AC)
+      ansible.builtin.copy:
+        dest: /etc/udev/rules.d/70-power-profile-on-ac.rules
+        mode: "0644"
+        content: |
+          # Managed by Ansible (pc-ansible)
+          SUBSYSTEM=="power_supply", ATTR{type}=="Mains", ATTR{online}=="0", RUN+="/usr/bin/busctl --system set-property {{ pp }} s power-saver"
+          SUBSYSTEM=="power_supply", ATTR{type}=="Mains", ATTR{online}=="1", RUN+="/usr/bin/busctl --system set-property {{ pp }} s balanced"
+      vars:
+        pp: org.freedesktop.UPower.PowerProfiles /org/freedesktop/UPower/PowerProfiles org.freedesktop.UPower.PowerProfiles ActiveProfile
+      become: true
+      when: "'kde' not in desktop"     # KDE's Powerdevil already switches profiles
+      notify: Reload udev rules

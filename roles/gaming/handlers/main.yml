@@ -1,0 +1,10 @@
+---
+- name: Reload udev
+  ansible.builtin.shell: udevadm control --reload && udevadm trigger --name-match=ntsync
+  become: true
+  changed_when: true
+
+- name: Refresh pacman package lists
+  community.general.pacman:
+    update_cache: true
+  become: true

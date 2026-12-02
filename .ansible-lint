@@ -1,0 +1,6 @@
+skip_list:
+  - yaml[commas]          # aligned columns in the service list / role list are deliberate
+  - risky-shell-pipe      # detection pipes end in '|| true' / 'head' on purpose
+  - var-naming[no-role-prefix]   # short register names inside small personal roles
+exclude_paths:
+  - collections/

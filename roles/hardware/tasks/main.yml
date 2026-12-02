@@ -1,0 +1,78 @@
+---
+# --- Intel AX200 Wi-Fi: firmware crashes / drops from mismatched PCIe ASPM ---
+- name: Find Intel AX200 Wi-Fi cards
+  ansible.builtin.command: lspci -Dn -d 8086:2723
+  register: ax200
+  changed_when: false
+  check_mode: false
+
+- name: AX200 ASPM fix
+  when: ax200.stdout | length > 0
+  become: true
+  block:
+    - name: Check whether the fix is installed
+      ansible.builtin.stat:
+        path: /etc/systemd/system/ax200-no-aspm.service
+      register: ax200_svc
+
+    - name: Read ASPM state of the card and its upstream port
+      ansible.builtin.shell: |
+        dev=$(lspci -Dn -d 8086:2723 | head -1 | cut -d' ' -f1)
+        port=$(basename "$(readlink -f /sys/bus/pci/devices/$dev/..)")
+        echo $(( 0x$(setpci -s $dev CAP_EXP+10.w) & 3 )) $(( 0x$(setpci -s $port CAP_EXP+10.w) & 3 ))
+      register: aspm
+      changed_when: false
+      check_mode: false
+      when: not ax200_svc.stat.exists
+
+    - name: Install the fix (card has ASPM on, port has it off)
+      when: ax200_svc.stat.exists or (aspm.stdout.split()[0] != '0' and aspm.stdout.split()[1] == '0')
+      block:
+        - name: Install fix script
+          ansible.builtin.copy:
+            src: ax200-no-aspm
+            dest: /usr/local/sbin/ax200-no-aspm
+            mode: "0755"
+
+        - name: Install service (runs at boot and after every sleep)
+          ansible.builtin.copy:
+            dest: /etc/systemd/system/ax200-no-aspm.service
+            mode: "0644"
+            content: |
+              [Unit]
+              Description=Disable mismatched PCIe ASPM on Intel AX200 Wi-Fi (fixes firmware crashes)
+              After=suspend.target hibernate.target hybrid-sleep.target suspend-then-hibernate.target
+
+              [Service]
+              Type=oneshot
+              ExecStart=/usr/local/sbin/ax200-no-aspm
+
+              [Install]
+              WantedBy=multi-user.target suspend.target hibernate.target hybrid-sleep.target suspend-then-hibernate.target
+
+        - name: Enable the fix
+          ansible.builtin.systemd_service:
+            name: ax200-no-aspm.service
+            enabled: true
+            daemon_reload: true
+          notify: Apply AX200 fix now
+
+# --- AMD Rembrandt (Radeon 660M/680M): Panel Self Refresh screen freezes ---
+- name: Disable PSR + Panel Replay on Rembrandt (amdgpu.dcdebugmask=0x410)
+  when:
+    - rembrandt_disable_psr
+    - "'1002:1681' in gpu_ids"
+    - ansible_facts.cmdline['amdgpu.dcdebugmask'] | default('') != '0x410'
+  block:
+    - name: Install kernel-options helper
+      ansible.builtin.copy:
+        src: "{{ playbook_dir }}/scripts/kargs.sh"
+        dest: /usr/local/sbin/pc-kargs
+        mode: "0755"
+      become: true
+
+    - name: Set amdgpu.dcdebugmask=0x410
+      ansible.builtin.command: /usr/local/sbin/pc-kargs set amdgpu.dcdebugmask=0x410
+      become: true
+      changed_when: true
+      notify: Reboot needed

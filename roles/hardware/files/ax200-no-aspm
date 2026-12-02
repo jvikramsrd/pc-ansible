@@ -1,0 +1,9 @@
+#!/bin/sh
+# Intel AX200 Wi-Fi: the BIOS enables PCIe ASPM L1 + L1 substates on the card while its
+# root port has them disabled. That mismatch causes firmware command timeouts/crashes.
+# Disable them on the card so both ends of the link agree (no battery cost: the link
+# could never enter L1 anyway with the port side disabled).
+for dev in $(/usr/bin/lspci -Dn -d 8086:2723 | cut -d' ' -f1); do
+    /usr/bin/setpci -s "$dev" CAP_EXP+10.w=0000:0003        # LnkCtl: clear ASPM L0s/L1 enable
+    /usr/bin/setpci -s "$dev" ECAP_L1PM+08.l=00000000:0000000f  # L1SubCtl1: clear L1.1/L1.2 enables
+done

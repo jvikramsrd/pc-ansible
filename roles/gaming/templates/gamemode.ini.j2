@@ -1,0 +1,23 @@
+; Managed by Ansible (pc-ansible). Steam launch options:  gamemoderun %command%
+[general]
+; leave the CPU governor alone (amd-pstate/intel_pstate + power profiles handle it)
+desiredgov=
+defaultgov=
+renice=0
+softrealtime=auto
+inhibit_screensaver=1
+
+[custom]
+{% set pp = 'org.freedesktop.UPower.PowerProfiles /org/freedesktop/UPower/PowerProfiles org.freedesktop.UPower.PowerProfiles ActiveProfile' %}
+{% if has_ppd %}
+start=sh -c 'busctl --system get-property {{ pp }} | cut -d\" -f2 > "$XDG_RUNTIME_DIR/gamemode-prev-profile"; busctl --system set-property {{ pp }} s performance'
+      notify-send -a GameMode "GameMode on" "Performance profile active"
+end=sh -c 'busctl --system set-property {{ pp }} s "$(cat "$XDG_RUNTIME_DIR/gamemode-prev-profile" 2>/dev/null || echo balanced)"'
+    notify-send -a GameMode "GameMode off" "Power profile restored"
+{% elif tuned_adm.stat.exists %}
+start=sh -c 'tuned-adm active | sed "s/.*: //" > "$XDG_RUNTIME_DIR/gamemode-prev-profile"; tuned-adm profile throughput-performance'
+      notify-send -a GameMode "GameMode on" "Performance profile active"
+end=sh -c 'tuned-adm profile "$(cat "$XDG_RUNTIME_DIR/gamemode-prev-profile" 2>/dev/null || echo balanced)"'
+    notify-send -a GameMode "GameMode off" "Power profile restored"
+{% endif %}
+script_timeout=15

@@ -1,0 +1,10 @@
+---
+- name: Apply AX200 fix now
+  ansible.builtin.systemd_service:
+    name: ax200-no-aspm.service
+    state: restarted
+  become: true
+
+- name: Reboot needed
+  ansible.builtin.debug:
+    msg: "Kernel options changed: reboot to apply."

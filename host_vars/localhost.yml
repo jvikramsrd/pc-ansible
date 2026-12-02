@@ -1,0 +1,12 @@
+---
+# This laptop (HP, Ryzen 5 7535U / Radeon 660M). Hibernation is already set up here.
+enable:
+  fonts: true
+  gaming: true
+  power: true
+  hardware: true
+  hibernate: true
+  browsers: true
+  services: true
+  apps: true
+  cleanup: false

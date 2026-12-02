@@ -1,0 +1,141 @@
+---
+- name: Fedora - enable RPM Fusion (Steam, full video codecs)
+  ansible.builtin.dnf:
+    name:
+      - "https://mirrors.rpmfusion.org/free/fedora/rpmfusion-free-release-{{ ansible_facts.distribution_major_version }}.noarch.rpm"
+      - "https://mirrors.rpmfusion.org/nonfree/fedora/rpmfusion-nonfree-release-{{ ansible_facts.distribution_major_version }}.noarch.rpm"
+    state: present
+    disable_gpg_check: true    # the release packages carry the repo keys themselves
+  become: true
+  when: ansible_facts.distribution == 'Fedora' and gaming_enable_rpmfusion
+
+- name: Arch - enable the multilib repo (32-bit libraries for Steam)
+  ansible.builtin.replace:
+    path: /etc/pacman.conf
+    regexp: '^#\[multilib\]\n#Include = /etc/pacman.d/mirrorlist'
+    replace: "[multilib]\nInclude = /etc/pacman.d/mirrorlist"
+  become: true
+  when: family == 'Archlinux'
+  notify: Refresh pacman package lists
+
+- name: Apply repo changes before installing
+  ansible.builtin.meta: flush_handlers
+
+- name: Debian - check 32-bit architecture
+  ansible.builtin.command: dpkg --print-foreign-architectures
+  register: foreign_arch
+  changed_when: false
+  check_mode: false
+  when: family == 'Debian'
+
+- name: Debian - add i386 architecture
+  ansible.builtin.command: dpkg --add-architecture i386
+  become: true
+  changed_when: true
+  when: family == 'Debian' and 'i386' not in foreign_arch.stdout
+
+- name: Install Steam, GameMode, MangoHud
+  ansible.builtin.package:
+    name: "{{ packages.gaming[family] | default([]) }}"
+    state: present
+    update_cache: "{{ family == 'Debian' }}"
+  become: true
+
+- name: Gather installed packages
+  ansible.builtin.package_facts:
+  when: family == 'RedHat'
+
+- name: Fedora + AMD/Intel - swap Mesa VA driver for the full-codec build
+  ansible.builtin.command: dnf swap -y mesa-va-drivers mesa-va-drivers-freeworld
+  become: true
+  changed_when: true
+  when:
+    - ansible_facts.distribution == 'Fedora'
+    - gpu_vendor in ['amd', 'intel']
+    - "'rpmfusion-free-release' in ansible_facts.packages"
+    - "'mesa-va-drivers-freeworld' not in ansible_facts.packages"
+
+- name: Check for tuned-adm
+  ansible.builtin.stat:
+    path: /usr/sbin/tuned-adm
+  register: tuned_adm
+
+- name: GameMode config (switches power profile while a game runs)
+  ansible.builtin.template:
+    src: gamemode.ini.j2
+    dest: "{{ user_home }}/.config/gamemode.ini"
+    mode: "0644"
+    backup: true
+
+- name: Check for gamemode group
+  ansible.builtin.getent:
+    database: group
+    key: gamemode
+    fail_key: false
+
+- name: Add user to gamemode group
+  ansible.builtin.user:
+    name: "{{ user_name }}"
+    groups: gamemode
+    append: true
+  become: true
+  when: ansible_facts.getent_group.gamemode is not none
+
+# --- ntsync (kernel 6.14+) ---
+- name: Check ntsync kernel module
+  ansible.builtin.command: modinfo ntsync
+  register: ntsync_mod
+  changed_when: false
+  failed_when: false
+  check_mode: false
+
+- name: Ntsync - load now and at boot
+  when: ntsync_mod.rc == 0
+  become: true
+  block:
+    - name: Load ntsync
+      community.general.modprobe:
+        name: ntsync
+        state: present
+
+    - name: Load ntsync at boot
+      ansible.builtin.copy:
+        dest: /etc/modules-load.d/ntsync.conf
+        content: "ntsync\n"
+        mode: "0644"
+
+    - name: Check /dev/ntsync permissions
+      ansible.builtin.stat:
+        path: /dev/ntsync
+      register: ntsync_dev
+
+    - name: Make /dev/ntsync usable by games
+      ansible.builtin.copy:
+        dest: /etc/udev/rules.d/70-ntsync.rules
+        content: 'KERNEL=="ntsync", MODE="0666"'
+        mode: "0644"
+      when: ntsync_dev.stat.exists and ntsync_dev.stat.mode != '0666'
+      notify: Reload udev
+
+- name: Warn about missing ntsync
+  ansible.builtin.debug:
+    msg: "Kernel has no ntsync (needs 6.14+): Proton falls back to fsync."
+  when: ntsync_mod.rc != 0
+
+- name: Read vm.max_map_count
+  ansible.builtin.command: sysctl -n vm.max_map_count
+  register: map_count
+  changed_when: false
+  check_mode: false
+
+- name: Raise vm.max_map_count if too low
+  ansible.posix.sysctl:
+    name: vm.max_map_count
+    value: "{{ gaming_max_map_count }}"
+    sysctl_file: /etc/sysctl.d/80-gaming.conf
+  become: true
+  when: map_count.stdout | int < gaming_max_map_count
+
+- name: GE-Proton
+  ansible.builtin.include_tasks: ge-proton.yml
+  when: gaming_install_ge_proton

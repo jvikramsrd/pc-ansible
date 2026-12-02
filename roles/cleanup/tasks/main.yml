@@ -1,0 +1,33 @@
+---
+- name: Clear package cache
+  ansible.builtin.command: "{{ clean_cmd[family] }}"
+  become: true
+  changed_when: true
+  when: family in clean_cmd
+  vars:
+    clean_cmd:
+      RedHat: dnf clean packages
+      Archlinux: pacman -Sc --noconfirm
+      Debian: apt-get clean
+      Suse: zypper clean -a
+
+- name: Cap system logs at 100 MB
+  ansible.builtin.copy:
+    dest: /etc/systemd/journald.conf.d/50-size.conf
+    mode: "0644"
+    content: |
+      [Journal]
+      SystemMaxUse=100M
+  become: true
+
+- name: Trim existing logs
+  ansible.builtin.command: journalctl --vacuum-size=100M
+  become: true
+  changed_when: true
+
+- name: Remove unused Flatpak runtimes
+  ansible.builtin.command: flatpak uninstall --unused -y --noninteractive
+  become: true
+  register: fp_unused
+  changed_when: "'Nothing unused' not in fp_unused.stdout"
+  failed_when: false

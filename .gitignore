@@ -1,0 +1,4 @@
+# installed by bootstrap.sh / ansible-galaxy
+collections/
+.ansible/
+*.retry

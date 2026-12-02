@@ -1,0 +1,46 @@
+---
+- name: Install Flatpak
+  ansible.builtin.package:
+    name: flatpak
+    state: present
+  become: true
+
+- name: Add Flathub remote
+  community.general.flatpak_remote:
+    name: flathub
+    flatpakrepo_url: https://dl.flathub.org/repo/flathub.flatpakrepo
+    method: "{{ flatpak_method }}"
+    state: present
+  become: "{{ flatpak_method == 'system' }}"
+
+- name: List installed apps (user and system)
+  ansible.builtin.command: flatpak list --app --columns=application
+  register: flatpak_installed
+  changed_when: false
+  check_mode: false
+
+- name: Install missing apps from Flathub
+  community.general.flatpak:
+    name: "{{ flatpaks | difference(flatpak_installed.stdout_lines) }}"
+    remote: flathub
+    method: "{{ flatpak_method }}"
+    state: present
+  become: "{{ flatpak_method == 'system' }}"
+  when: flatpaks | difference(flatpak_installed.stdout_lines) | length > 0
+
+- name: ONLYOFFICE as default for office files
+  ansible.builtin.command: xdg-mime default org.onlyoffice.desktopeditors.desktop {{ item }}
+  changed_when: false
+  loop:
+    - application/vnd.openxmlformats-officedocument.wordprocessingml.document
+    - application/msword
+    - application/vnd.oasis.opendocument.text
+    - application/rtf
+    - application/vnd.openxmlformats-officedocument.spreadsheetml.sheet
+    - application/vnd.ms-excel
+    - application/vnd.oasis.opendocument.spreadsheet
+    - text/csv
+    - application/vnd.openxmlformats-officedocument.presentationml.presentation
+    - application/vnd.ms-powerpoint
+    - application/vnd.oasis.opendocument.presentation
+  when: onlyoffice_default and 'org.onlyoffice.desktopeditors' in flatpaks and not ansible_check_mode
