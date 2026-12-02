@@ -1,0 +1,6 @@
+com.heroicgameslauncher.hgl
+com.notion.app.desktop.notion
+it.mijorus.gearlever
+net.davidotek.pupgui2
+org.ladybird.Ladybird
+org.onlyoffice.desktopeditors
